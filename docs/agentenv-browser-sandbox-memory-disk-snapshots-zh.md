@@ -61,3 +61,11 @@ vm_state.bin → Firecracker 的快照加载接口
 **每次持久化暂停都会生成一代新的快照产物。** Firecracker 在新目录里写一份完整的 `vm_state.bin`，AgentENV 将本次采集的内存页写成新的内存层。同一检查点被多次恢复时，Firecracker 每次都读取对应的 `vm_state.bin`。磁盘的 `snapshot.commit` 可以复用当前的 `upper.data`，追加最终索引和文件尾后，在同一文件系统内移到新目录。目标目录位于另一文件系统时，AgentENV 先在原文件系统封存，再复制到目标目录。[Firecracker 状态文件读写](https://github.com/YXalix/firecracker-aenv/blob/v1.15.1-patch-v3/src/vmm/src/persist.rs) · [AgentENV 磁盘层封存与移动](https://github.com/kvcache-ai/AgentENV/blob/main/src/sandbox/firecracker/overlaybd_snapshot.rs)
 
 **客户机磁盘数据的原地覆盖发生在运行时可写层。** 混合模式会覆盖当前 `upper.data` 中已有映射的数据区间，稀疏模式按固定文件偏移覆盖，纯日志模式则向文件尾追加。封存后的层供后续读取，新写入进入下一代 `upper`。[OverlayBD 可写层实现](https://github.com/kvcache-ai/AgentENV/blob/main/storage/overlaybd/src/lsmt/file/readwrite.rs)
+
+### 从本地写入到跨节点复用
+
+1. **节点 A 本地写入。** 浏览器运行时，虚拟磁盘的新写入进入节点 A 本地 SSD 上的私有 `upper`。混合模式需要的原地覆盖由本地文件系统处理，每笔写入无需等待共享仓库提交。
+2. **封存后发布。** AgentENV 把当前 `upper` 封存为磁盘增量 `S1`。显式发布快照时，AgentENV 将封存层及其引用纳入共享 POSIX 文件仓库或 S3 兼容对象仓库。普通持久化暂停只完成当前实例的保存，发布成功后其他节点才能通过共享仓库定位这一代产物。
+3. **节点 B 重建磁盘。** 节点 B 获取层引用，读取共享模板 `T1` 及包含 `S1` 在内的全部所需只读层，再在自己的本地 SSD 上创建新的可写层。浏览器磁盘的读写从这组层继续。
+
+若要让节点 B **接着运行原来的浏览器进程**，还要加载同一检查点的内存快照和 `vm_state.bin`。[AgentENV 多节点共享存储](https://kvcache-ai.github.io/AgentENV/v0.2.2/deployment/static-multi-node.html) · [快照发布与运行时层解析](https://github.com/kvcache-ai/AgentENV/blob/main/docs/src/internals/persistence-artifact-inventory.md)
