@@ -55,3 +55,9 @@ vm_state.bin → Firecracker 的快照加载接口
 - **发布快照或模板。** AgentENV 可以把上述产物及元数据提交到独立的快照仓库。仓库可以配置为共享 POSIX 文件系统 `posix_fs` 或 S3 兼容对象存储 `oss`。已封存的内存层和磁盘层仍分别管理。设置仓库后，发布走仓库，普通暂停仍走暂停实例的持久化路径。
 
 [AgentENV 快照产物和持久化边界](https://github.com/kvcache-ai/AgentENV/blob/main/docs/src/internals/persistence-artifact-inventory.md) · [快照仓库配置](https://kvcache-ai.github.io/AgentENV/v0.2.2/configuration/reference.html)
+
+### 快照文件的新建与原地覆盖
+
+**每次持久化暂停都会生成一代新的快照产物。** Firecracker 在新目录里写一份完整的 `vm_state.bin`，AgentENV 将本次采集的内存页写成新的内存层。同一检查点被多次恢复时，Firecracker 每次都读取对应的 `vm_state.bin`。磁盘的 `snapshot.commit` 可以复用当前的 `upper.data`，追加最终索引和文件尾后，在同一文件系统内移到新目录。目标目录位于另一文件系统时，AgentENV 先在原文件系统封存，再复制到目标目录。[Firecracker 状态文件读写](https://github.com/YXalix/firecracker-aenv/blob/v1.15.1-patch-v3/src/vmm/src/persist.rs) · [AgentENV 磁盘层封存与移动](https://github.com/kvcache-ai/AgentENV/blob/main/src/sandbox/firecracker/overlaybd_snapshot.rs)
+
+**客户机磁盘数据的原地覆盖发生在运行时可写层。** 混合模式会覆盖当前 `upper.data` 中已有映射的数据区间，稀疏模式按固定文件偏移覆盖，纯日志模式则向文件尾追加。封存后的层供后续读取，新写入进入下一代 `upper`。[OverlayBD 可写层实现](https://github.com/kvcache-ai/AgentENV/blob/main/storage/overlaybd/src/lsmt/file/readwrite.rs)
